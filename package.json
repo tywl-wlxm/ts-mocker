@@ -1,0 +1,29 @@
+{
+    "name": "ts-mocker",
+    "version": "0.0.1",
+    "description": "Generate MSW mock handlers from TypeScript interfaces",
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "bin": {
+        "ts-mocker": "dist/cli/index.js"
+    },
+    "scripts": {
+        "build": "tsc",
+        "start": "node dist/index.js",
+        "cli": "node dist/cli/index.js",
+        "dev": "ts-node src/index.ts",
+        "test": "vitest run",
+        "test:watch": "vitest"
+    },
+    "dependencies": {
+        "commander": "^11.1.0",
+        "ts-morph": "^21.0.1",
+        "msw": "^2.1.5"
+    },
+    "devDependencies": {
+        "@types/node": "^20.11.19",
+        "typescript": "^5.3.3",
+        "ts-node": "^10.9.2",
+        "vitest": "^4.0.15"
+    }
+}
