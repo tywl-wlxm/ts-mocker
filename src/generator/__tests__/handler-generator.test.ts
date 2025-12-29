@@ -18,7 +18,7 @@ describe('HandlerGenerator', () => {
 
         const options = [{ method: 'GET', url: '/api/user', interfaceName: 'User' }];
 
-        const code = generator.generate(metadata, options);
+        const code = generator.generate(metadata, [], options);
 
         expect(code).toContain('import { http, HttpResponse } from "msw";');
         expect(code).toContain('export const UserHandler = http.get(\'/api/user\'');

@@ -3,3 +3,5 @@ node_modules
 bun.lock
 generated
 examples
+generated-config
+msw-mocker.config.ts

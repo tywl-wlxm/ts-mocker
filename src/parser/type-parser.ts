@@ -8,11 +8,19 @@ export interface PropertyMetadata {
     nestedProperties?: PropertyMetadata[];
     itemMetadata?: PropertyMetadata;
     unionValues?: any[];
+    jsDocTags?: { [key: string]: string };
 }
 
 export interface InterfaceMetadata {
     name: string;
     properties: PropertyMetadata[];
+}
+
+export interface EndpointMetadata {
+    name: string;
+    url?: string;
+    method?: string;
+    responseType: PropertyMetadata;
 }
 
 export class TypeParser {
@@ -25,30 +33,106 @@ export class TypeParser {
         });
     }
 
-    public parseFile(filePath: string): InterfaceMetadata[] {
+    public parseFile(filePath: string): { interfaces: InterfaceMetadata[], endpoints: EndpointMetadata[] } {
         const existingFile = this.project.getSourceFile(filePath);
         if (existingFile) {
             this.project.removeSourceFile(existingFile);
         }
         const sourceFile = this.project.addSourceFileAtPath(filePath);
-        const interfaces = sourceFile.getInterfaces();
-        const typeAliases = sourceFile.getTypeAliases();
 
-        const metadata: InterfaceMetadata[] = [];
+        const interfaces: InterfaceMetadata[] = [];
+        const endpoints: EndpointMetadata[] = [];
 
-        for (const interfaceDec of interfaces) {
+        // Parse Interfaces
+        for (const interfaceDec of sourceFile.getInterfaces()) {
             if (interfaceDec.isExported()) {
-                metadata.push(this.parseInterface(interfaceDec));
+                interfaces.push(this.parseInterface(interfaceDec));
             }
         }
 
-        for (const typeAlias of typeAliases) {
+        // Parse Type Aliases
+        for (const typeAlias of sourceFile.getTypeAliases()) {
             if (typeAlias.isExported() && typeAlias.getType().isObject()) {
-                metadata.push(this.parseTypeAlias(typeAlias));
+                interfaces.push(this.parseTypeAlias(typeAlias));
             }
         }
 
-        return metadata;
+        // Parse Functions
+        for (const func of sourceFile.getFunctions()) {
+            if (func.isExported()) {
+                endpoints.push(this.parseFunction(func));
+            }
+        }
+
+        for (const variable of sourceFile.getVariableDeclarations()) {
+            const initializer = variable.getInitializer();
+            if (variable.isExported() && initializer && (initializer.getKindName() === 'ArrowFunction' || initializer.getKindName() === 'FunctionExpression')) {
+                endpoints.push(this.parseFunction(variable as any));
+            }
+        }
+
+        // Parse Classes
+        for (const classDec of sourceFile.getClasses()) {
+            if (classDec.isExported()) {
+                for (const method of classDec.getMethods()) {
+                    endpoints.push(this.parseFunction(method as any));
+                }
+            }
+        }
+
+        return { interfaces, endpoints };
+    }
+
+    private parseFunction(func: any): EndpointMetadata {
+        const name = func.getName ? func.getName() : (func.getSymbol ? func.getSymbol().getName() : 'anonymous');
+
+        let returnType;
+        if (func.getReturnType) {
+            returnType = func.getReturnType();
+        } else if (func.getType) {
+            const signatures = func.getType().getCallSignatures();
+            if (signatures.length > 0) {
+                returnType = signatures[0].getReturnType();
+            } else {
+                returnType = func.getType();
+            }
+        }
+
+        // Extract T from Promise<T>
+        let actualType = returnType;
+        if (returnType && returnType.getSymbol()?.getName() === 'Promise') {
+            const typeArgs = returnType.getTypeArguments();
+            if (typeArgs.length > 0) {
+                actualType = typeArgs[0];
+            }
+        }
+
+        const responseType = this.parseProperty(func.getSymbol()!, actualType || returnType, false);
+
+        // Heuristic URL and Method extraction
+        const { url, method } = this.extractEndpointInfo(func);
+
+        return {
+            name: name === '__computed' ? 'endpoint' : name,
+            url,
+            method,
+            responseType
+        };
+    }
+
+    private extractEndpointInfo(func: any): { url?: string, method?: string } {
+        const body = func.getBody ? func.getBody().getText() : (func.getInitializer ? func.getInitializer().getText() : '');
+
+        // Improved regex for fetch/axios including backticks
+        const urlMatch = body.match(/(?:fetch|axios\.(?:get|post|put|delete)|\.get|\.post|\.put|\.delete)\s*\(\s*[`'"]([^`'"]+)[`'"]/);
+        const url = urlMatch ? urlMatch[1] : undefined;
+
+        let method = 'GET';
+        if (body.includes('method: \'POST\'') || body.includes('method: "POST"') || body.includes('.post(')) method = 'POST';
+        if (body.includes('method: \'PUT\'') || body.includes('method: "PUT"') || body.includes('.put(')) method = 'PUT';
+        if (body.includes('method: \'DELETE\'') || body.includes('method: "DELETE"') || body.includes('.delete(')) method = 'DELETE';
+
+        return { url, method };
     }
 
     private parseInterface(interfaceDec: InterfaceDeclaration): InterfaceMetadata {
@@ -73,6 +157,7 @@ export class TypeParser {
     private parseProperty(symbol: Symbol, type: Type, isOptional: boolean): PropertyMetadata {
         const name = symbol.getName();
         const typeText = type.getText();
+        const jsDocTags = this.extractJsDocTags(symbol);
 
         if (type.isUnion()) {
             const unionTypes = type.getUnionTypes();
@@ -89,6 +174,7 @@ export class TypeParser {
                     unionValues: unionTypes
                         .filter(t => t.isLiteral())
                         .map(t => t.getLiteralValue()),
+                    jsDocTags
                 };
             }
         }
@@ -101,6 +187,7 @@ export class TypeParser {
                 isOptional,
                 kind: 'array',
                 itemMetadata: this.parseProperty(symbol, elementType, false),
+                jsDocTags
             };
         }
 
@@ -118,6 +205,7 @@ export class TypeParser {
                         const propOptional = valDec ? (valDec as any).hasQuestionToken?.() ?? false : false;
                         return this.parseProperty(p, p.getTypeAtLocation(valDec || symbol.getDeclarations()[0]), propOptional);
                     }),
+                    jsDocTags
                 };
             }
         }
@@ -127,6 +215,24 @@ export class TypeParser {
             type: typeText,
             isOptional,
             kind: 'primitive',
+            jsDocTags
         };
+    }
+
+    private extractJsDocTags(symbol: Symbol): { [key: string]: string } | undefined {
+        const decl = symbol.getDeclarations()[0];
+        if (!decl || !(decl as any).getJsDocs) return undefined;
+
+        const tags: { [key: string]: string } = {};
+        for (const jsdoc of (decl as any).getJsDocs()) {
+            for (const tag of jsdoc.getTags()) {
+                const name = tag.getTagName();
+                const text = tag.getCommentText();
+                if (text) {
+                    tags[name] = typeof text === 'string' ? text : text.map((t: any) => t.text).join('');
+                }
+            }
+        }
+        return Object.keys(tags).length > 0 ? tags : undefined;
     }
 }

@@ -1,11 +1,14 @@
 {
-    "name": "ts-mocker",
-    "version": "0.0.1",
+    "name": "msw-mocker-gen",
+    "version": "0.0.2",
     "description": "Generate MSW mock handlers from TypeScript interfaces",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",
+    "files": [
+        "dist"
+    ],
     "bin": {
-        "ts-mocker": "dist/cli/index.js"
+        "msw-mocker-gen": "dist/cli/index.js"
     },
     "scripts": {
         "build": "tsc",

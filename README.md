@@ -1,83 +1,131 @@
-# ts-mocker
+# msw-mocker-gen
 
-一个基于 TypeScript 接口自动生成 MSW (Mock Service Worker) mock 代码的工具库。
+一个强大的、基于 TypeScript 定义自动生成 MSW (Mock Service Worker) 代码的工具。
 
-## 特性
+## ✨ 特性
 
-- ✨ **自动解析**：直接读取 TS 接口文件，提取类型定义。
-- 🎲 **智能 Mock**：根据类型推断合理的默认值（字符串、数字、布尔值、日期、数组等）。
-- 🛠️ **MSW 集成**：自动生成符合 MSW v2 规范的 request handlers。
-- 💻 **双重接口**：支持命令行 (CLI) 和 编程 API 使用。
+- 🚀 **多维度解析**：
+  - **接口与类型**：解析 `interface` 和 `type` 定义。
+  - **函数与类**：支持 `async function` 和 `class` 方法，启发式识别 URL 和 HTTP 方法。
+- 🎲 **智能 Mock 数据**：
+  - **自动推断**：支持原始类型、对象、数组、联合类型。
+  - **JSDoc 引导**：支持使用 `@example` 或 `@default` 指导 Mock 值生成。
+  - **高度可配**：支持全局默认值（`globalMock`）和属性级覆盖（`overrides`）。
+- 🛠️ **完善的配置系统**：
+  - 支持 `msw-mocker.config.ts` 配置文件。
+  - 支持多入口批量处理，且每个入口可拥有独立配置。
+- 💻 **开发者体验 (DX)**：
+  - 提供 CLI 和编程 API。
+  - 一键集成浏览器端 Mock 环境（`--init-browser`）。
 
-## 安装
+## 📦 安装
 
 ```bash
-npm install ts-mocker -D
+npm install msw-mocker-gen -D
 ```
 
-## 使用方法
+## 🚀 快速开始
 
-### CLI 命令行
+### CLI 使用
 
 ```bash
-npx ts-mocker -i ./src/types/api.ts -o ./src/mocks -u /api/users -m GET --init-browser
+npx msw-mocker-gen -i ./src/api.ts -o ./src/mocks --init-browser
 ```
 
 **参数说明：**
-- `-i, --input`: 输入的 TypeScript 接口文件路径。
-- `-o, --output`: 输出的 mock 文件目录。
-- `-u, --url`: (可选) Mock 接口的 URL 路径，默认为 `/api/data`。
-- `-m, --method`: (可选) HTTP 方法 (GET, POST 等)，默认为 `GET`。
-- `--init-browser`: (可选) 自动生成 `browser.ts`，用于浏览器端 MSW 初始化。
+- `-i, --input`: 输入文件路径。
+- `-o, --output`: 输出目录，默认 `./generated`。
+- `-c, --config`: 配置文件路径。
+- `-u, --url` / `-m, --method`: 手动指定接口路径和方法（仅针对接口定义生效）。
+- `--init-browser`: 自动生成浏览器端初始化脚本 `browser.ts`。
 
-## 浏览器端集成 (DX 优化)
+---
 
-为了方便前端工程师使用，建议使用 `--init-browser` 参数。它会生成一个 `browser.ts` 文件，包含以下内容：
+## 🛠️ 配置文件 (`msw-mocker.config.ts`)
 
-1. **自动聚合**：自动导入并汇总所有生成的 handlers。
-2. **初始化逻辑**：提供 `enableMocking` 函数，自动判断环境并开启 Service Worker。
-
-### 使用示例 (React/Vue/Vite)
-
-在你的应用入口文件（如 `main.tsx` 或 `main.ts`）中按如下方式集成：
+在项目根目录创建配置文件，可以更精细地控制 Mock 生成行为：
 
 ```typescript
-import { enableMocking } from './mocks/browser';
+import { Config } from 'msw-mocker-gen';
+
+const config: Config = {
+  // 多入口配置
+  inputs: [
+    'src/api/user.ts',
+    { 
+      path: 'src/api/product.ts', 
+      overrides: { 'price': () => Math.random() * 100 } // 每个入口独立的局部配置
+    }
+  ],
+  outputDir: './src/mocks/generated',
+  // 全局 Mock 默认值
+  globalMock: {
+    'string': 'custom-default',
+    'number': 0,
+    'Date': () => new Date().toISOString()
+  },
+  // 属性名匹配覆盖
+  overrides: {
+    'email': 'test@example.com',
+    'id': () => `id_${Math.random().toString(36).slice(2)}`
+  },
+  initBrowser: true
+};
+
+export default config;
+```
+
+---
+
+## 💡 进阶功能
+
+### 1. JSDoc 注释引导
+无需配置，直接在 TS 定义中通过注释指定 Mock 数据：
+
+```typescript
+export interface User {
+    /** @example "Antigravity" */
+    name: string;
+    /** @default 25 */
+    age: number;
+}
+```
+
+### 2. 函数与 Service 类解析
+工具能自动识别导出函数中的 `fetch` 或 `axios` 调用，并尝试提取 URL：
+
+```typescript
+// 工具会自动识别 URL: /api/v1/user 和 Method: GET
+export async function getUser(id: string): Promise<User> {
+  return fetch(`/api/v1/user?id=${id}`).then(res => res.json());
+}
+
+// 同时也支持 Service 类
+export class ProductService {
+  async getProduct(id: string) {
+    return axios.get(`/api/product/${id}`);
+  }
+}
+```
+
+---
+
+## 🌐 浏览器端集成
+
+使用 `--init-browser` 或在配置中开启 `initBrowser` 后，会在输出目录生成 `browser.ts`。
+
+在应用入口（如 `main.tsx`）中简单的引入即可开启 Mock：
+
+```typescript
+import { enableMocking } from './mocks/generated/browser';
 
 enableMocking().then(() => {
-  // 只有在 mocking 准备好后（或环境不匹配跳过后）才渲染应用
   renderApp();
 });
 ```
 
-## 核心原理
+---
 
-1. **类型解析**：使用 `ts-morph` 解析 TypeScript 抽象语法树 (AST)，提取接口和类型的属性信息。
-2. **数据生成**：根据属性的类型（如 `string`, `number`）生成相应的 Mock 随机数据。
-3. **Handler 构建**：将 Mock 数据填充到 MSW 的 `http.get` 或 `http.post` 模板中，生成完整的代码字符串。
+## 📄 许可证
 
-## 示例
-
-输入接口：
-```typescript
-export interface User {
-  id: number;
-  name: string;
-}
-```
-
-生成的 MSW 代码：
-```typescript
-import { http, HttpResponse } from "msw";
-
-export const UserHandler = http.get('/api/user', () => {
-  return HttpResponse.json({
-    "id": 0,
-    "name": "sample-string"
-  });
-});
-
-export const handlers = [
-  UserHandler
-];
-```
+MIT
